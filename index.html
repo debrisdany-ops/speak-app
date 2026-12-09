@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Speak</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon2-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Speak">
+<meta name="theme-color" content="#14284b">
+<style>
+body{font:16px/1.5 system-ui,-apple-system,sans-serif;margin:0;background:#0d1a30;color:#eef3fb;display:grid;place-items:center;min-height:100vh;padding:24px;box-sizing:border-box}
+.c{max-width:360px;width:100%}h1{margin:0 0 4px;font-size:28px}
+input,button{font:inherit;width:100%;padding:13px;border-radius:12px;margin-top:12px;box-sizing:border-box}
+input{background:#13233d;color:#fff;border:1px solid #33507a;font-size:16px}
+button{background:#b9800f;color:#fff;border:0;font-weight:600}
+.m{color:#9fb0c9;font-size:14px;margin-top:10px}.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="c">
+  <h1>Speak</h1>
+  <p class="m" id="msg">Loading…</p>
+  <form id="f" class="hidden">
+    <input id="k" type="password" autocomplete="off" placeholder="Access key" aria-label="Access key">
+    <button type="submit">Open</button>
+  </form>
+</div>
+<script>
+(function(){
+const OWNER="debrisdany-ops", REPO="speak-log", BR="main", KEY="spk.token", FILES=["app.html","dossier.json"];
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function(){});
+const msg=t=>{document.getElementById("msg").textContent=t;};
+const NOIDB=typeof indexedDB==="undefined";
+function db(){return new Promise((res,rej)=>{const r=indexedDB.open("spkShell",1); r.onupgradeneeded=()=>r.result.createObjectStore("f"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);});}
+async function get(k){if(NOIDB){try{return localStorage.getItem("spk:"+k);}catch(e){return null;}} const d=await db(); return new Promise((res,rej)=>{const r=d.transaction("f").objectStore("f").get(k); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);});}
+async function put(k,v){if(NOIDB){localStorage.setItem("spk:"+k,v); return;} const d=await db(); return new Promise((res,rej)=>{const t=d.transaction("f","readwrite"); t.objectStore("f").put(v,k); t.oncomplete=res; t.onerror=()=>rej(t.error);});}
+try{ if(!localStorage.getItem(KEY)){ const k=Object.keys(localStorage).find(x=>/\.gh$/.test(x)); if(k) localStorage.setItem(KEY,localStorage.getItem(k)); } }catch(e){}
+const tok=()=>{try{return localStorage.getItem(KEY);}catch(e){return null;}};
+let STEP=""; async function api(path,tk,raw){STEP=raw?"file "+path:"list "+path; const r=await fetch("https://api.github.com/repos/"+OWNER+"/"+REPO+"/contents/"+path+"?ref="+BR+"&t="+Date.now(),{headers:{Authorization:"Bearer "+tk,Accept:raw?"application/vnd.github.raw+json":"application/vnd.github+json"}}); if(!r.ok){const e=new Error(String(r.status)); e.status=r.status; throw e;} return raw?r.text():r.json();}
+async function refresh(tk){
+  const list=await api("app",tk,false); let got=0;
+  for(const f of FILES){ const it=(list||[]).find(x=>x.name===f); if(!it) continue; const have=await get("sha:"+f); if(have===it.sha) continue; const body=await api("app/"+f,tk,true); await put(f,body); await put("sha:"+f,it.sha); got++; }
+  return got;
+}
+async function boot(){
+  const html=await get("app.html"); if(!html) return false;
+  window.__SPK={dossier:async()=>{const t=await get("dossier.json"); try{return t?JSON.parse(t):null;}catch(e){return null;}}};
+  document.open(); document.write(html); document.close(); return true;
+}
+async function start(){
+  let cached=null; try{cached=await get("app.html");}catch(e){}
+  const tk=tok();
+  if(cached){ if(tk&&navigator.onLine!==false) refresh(tk).catch(()=>{}); await boot(); return; }
+  if(!tk){ msg("Enter your access key to set up this phone."); document.getElementById("f").classList.remove("hidden"); return; }
+  if(navigator.onLine===false){ msg("Connect to the internet once to finish setting up."); return; }
+  try{ msg("Downloading…"); await refresh(tk); if(!(await boot())) msg("Nothing to load yet."); }
+  catch(e){ msg(e.status===401?"That key was rejected. Check it and try again.":e.status===404||e.status===403?"That key can't read the data repository. Check it has speak-log with Contents: Read and write.":"Couldn't download ("+String(e&&e.message||e).slice(0,80)+" at "+STEP+", online: "+navigator.onLine+"). Try again."); document.getElementById("f").classList.remove("hidden"); }
+}
+document.getElementById("f").addEventListener("submit",e=>{e.preventDefault(); const v=document.getElementById("k").value.trim(); if(!v) return; try{localStorage.setItem(KEY,v);}catch(x){} document.getElementById("f").classList.add("hidden"); start();});
+start().catch(()=>msg("Something went wrong. Reopen the app."));
+})();
+</script>
+</body>
+</html>
